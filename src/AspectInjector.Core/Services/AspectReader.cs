@@ -5,15 +5,16 @@ using AspectInjector.Core.Models;
 using AspectInjector.Rules;
 using FluentIL.Logging;
 using Mono.Cecil;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 
 namespace AspectInjector.Core.Services
 {
     public class AspectReader : IAspectReader
     {
-        private static readonly ConcurrentDictionary<TypeDefinition, AspectDefinition> _cache = new ConcurrentDictionary<TypeDefinition, AspectDefinition>();
+        // A reused reader must not keep completed assemblies or another reader's effects alive.
+        private readonly ConditionalWeakTable<TypeDefinition, AspectDefinition> _cache = new();
 
         private readonly IEnumerable<IEffectReader> _effectExtractors;
         private readonly ILogger _log;
@@ -29,28 +30,26 @@ namespace AspectInjector.Core.Services
             return assembly.Modules.SelectMany(m => m.GetTypes().Select(Read).Where(a => a != null)).Where(a => a.Validate(_log)).ToList();
         }
 
-        public AspectDefinition Read(TypeDefinition type)
+        public AspectDefinition Read(TypeDefinition type) => _cache.GetValue(type, ExtractAspect);
+
+        private AspectDefinition ExtractAspect(TypeDefinition type)
         {
-            if (!_cache.TryGetValue(type, out var aspectDef))
-            {
-                var effects = ExtractEffects(type).ToList();
-                var aspect = ExtractAspectAttribute(type);
+            var effects = ExtractEffects(type).ToList();
+            var aspect = ExtractAspectAttribute(type);
 
-                if (aspect != null)
-                    aspectDef = new AspectDefinition
-                    {
-                        Host = type,
-                        Scope = aspect.GetConstructorValue<Scope>(0),
-                        Factory = aspect.GetPropertyValue<TypeReference>(nameof(Aspect.Factory)),
-                        Effects = effects
-                    };
-                else if (effects.Any())
-                    _log.Log(EffectRules.EffectMustBePartOfAspect, type, type.Name);
+            if (aspect != null)
+                return new AspectDefinition
+                {
+                    Host = type,
+                    Scope = aspect.GetConstructorValue<Scope>(0),
+                    Factory = aspect.GetPropertyValue<TypeReference>(nameof(Aspect.Factory)),
+                    Effects = effects
+                };
 
-                _cache.AddOrUpdate(type, aspectDef, (k, o) => aspectDef);
-            }
+            if (effects.Any())
+                _log.Log(EffectRules.EffectMustBePartOfAspect, type, type.Name);
 
-            return aspectDef;
+            return null;
         }
 
         private CustomAttribute ExtractAspectAttribute(TypeDefinition type)

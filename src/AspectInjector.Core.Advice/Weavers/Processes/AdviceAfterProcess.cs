@@ -7,14 +7,15 @@ using FluentIL.Extensions;
 using FluentIL.Logging;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
-using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 
 namespace AspectInjector.Core.Advice.Weavers.Processes
 {
     internal class AdviceAfterProcess : AdviceWeaveProcessBase<AfterAdviceEffect>
     {
-        private static readonly Dictionary<MethodBody, VariableDefinition> _returnVariablesCache = new Dictionary<MethodBody, VariableDefinition>();
+        // Reuse return locals without retaining completed method bodies.
+        private static readonly ConditionalWeakTable<MethodBody, VariableDefinition> _returnVariablesCache = new();
 
         private readonly VariableDefinition _retvar;
 
@@ -22,21 +23,15 @@ namespace AspectInjector.Core.Advice.Weavers.Processes
             : base(log, target, injection)
         {
             if (!_method.ReturnType.Match(_method.Module.TypeSystem.Void) && _effect.Arguments.Any(a => a.Source == Source.ReturnValue))
-                _retvar = GetOrCreateRetVar();
+                _retvar = _returnVariablesCache.GetValue(_method.Body, CreateReturnVariable);
         }
 
-        private VariableDefinition GetOrCreateRetVar()
+        private static VariableDefinition CreateReturnVariable(MethodBody body)
         {
-            if (!_returnVariablesCache.TryGetValue(_method.Body, out var ret))
-            {
-                ret = new VariableDefinition(_method.ReturnType);
-                _method.Body.Variables.Add(ret);
-                _method.Body.InitLocals = true;
-
-                _returnVariablesCache.Add(_method.Body, ret);
-            }
-
-            return ret;
+            var variable = new VariableDefinition(body.Method.ReturnType);
+            body.Variables.Add(variable);
+            body.InitLocals = true;
+            return variable;
         }
 
         public override void Execute()

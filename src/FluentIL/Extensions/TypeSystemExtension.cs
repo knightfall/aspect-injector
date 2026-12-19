@@ -3,13 +3,21 @@ using Mono.Cecil.Rocks;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 
 namespace FluentIL.Extensions
 {
     public static class TypeSystemExtension
     {
-        private static readonly Dictionary<(StandardType, ModuleDefinition), TypeReference> _typeCache = new Dictionary<(StandardType, ModuleDefinition), TypeReference>();
-        private static readonly List<(string, ModuleDefinition)> _invalidHints = new List<(string, ModuleDefinition)>();
+        // Cached references must not keep completed modules alive.
+        private static readonly ConditionalWeakTable<ModuleDefinition, ModuleCache> _moduleCaches = new();
+
+        private sealed class ModuleCache
+        {
+            public readonly Dictionary<StandardType, TypeReference> Types = new();
+            public readonly HashSet<string> InvalidHints = new();
+        }
+
         public static TypeReference ImportStandardType(this ModuleDefinition module, StandardType standardType)
         {
             var tr = GetTypeRef(standardType, module);
@@ -18,9 +26,10 @@ namespace FluentIL.Extensions
 
         private static TypeReference GetTypeRef(StandardType type, ModuleDefinition module)
         {
-            if (!_typeCache.TryGetValue((type, module), out var tr))
+            var cache = _moduleCaches.GetValue(module, _ => new ModuleCache());
+            if (!cache.Types.TryGetValue(type, out var tr))
             {
-                var lib = GetMetadataScope(module, type);
+                var lib = GetMetadataScope(module, type, cache);
                 tr = new TypeReference(type.Namespace, type.Name, module, lib, type.IsValueType);    
 
                 if (type.Elements.Count > 0)
@@ -41,20 +50,20 @@ namespace FluentIL.Extensions
                 if (type.IsArray)
                     tr = new ArrayType(tr);
 
-                _typeCache[(type, module)] = tr;
+                cache.Types[type] = tr;
             }
 
             return tr;
         }
 
-        private static IMetadataScope GetMetadataScope(ModuleDefinition module, StandardType type)
+        private static IMetadataScope GetMetadataScope(ModuleDefinition module, StandardType type, ModuleCache cache)
         {
             if (type.AssemblyHints.Count == 0)
                 return module.TypeSystem.CoreLibrary;
 
             foreach (var hint in type.AssemblyHints)
             {
-                if (_invalidHints.Contains((hint, module)))
+                if (cache.InvalidHints.Contains(hint))
                     continue;
 
                 var assmName = new AssemblyNameReference(hint, new Version());
@@ -66,7 +75,7 @@ namespace FluentIL.Extensions
                 }
                 catch
                 {
-                    _invalidHints.Add((hint, module));
+                    cache.InvalidHints.Add(hint);
                     continue;
                 }
 

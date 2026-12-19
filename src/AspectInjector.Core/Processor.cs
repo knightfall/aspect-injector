@@ -48,58 +48,64 @@ namespace AspectInjector.Core
             var hasAspects = aspects.Count != 0;
             var hasInjections = injections.Count != 0;
 
-            if (hasAspects)
+            var modifiedBodies = new HashSet<MethodBody>();
+            var previousOnModify = CutEvents.OnModify;
+            CutEvents.OnModify = body =>
             {
-                if(verbose) _log.Log(GeneralRules.Info, "Processing aspects...");
-                foreach (var aspect in aspects)
-                    _aspectWeaver.WeaveGlobalAssests(aspect);
-            }
-
-            var modifiedBodies = new List<MethodBody>();
-            CutEvents.OnModify = mb =>
-            {
-                if (!modifiedBodies.Contains(mb))
-                {
-                    mb.SimplifyMacros();
-                    modifiedBodies.Add(mb);
-                }
+                if (modifiedBodies.Add(body))
+                    body.SimplifyMacros();
             };
 
-            if (hasInjections)
+            try
             {
-                if (verbose) _log.Log(GeneralRules.Info, "Processing injections...");
-
-                foreach (var injector in _effectWeavers.OrderByDescending(i => i.Priority))
+                if (hasAspects)
                 {
-                    if (verbose) _log.Log(GeneralRules.Info, $"Executing {injector.GetType().Name}...");
-
-                    foreach (var prioritizedInjections in injections.GroupBy(i => i.Priority).OrderByDescending(a => a.Key).ToList())
-                        foreach (var injection in prioritizedInjections.OrderByDescending(i => i.Effect.Priority))
-                            if (injector.CanWeave(injection))
-                            {
-                                injector.Weave(injection);
-                                injections.Remove(injection);
-                            }
+                    if (verbose) _log.Log(GeneralRules.Info, "Processing aspects...");
+                    foreach (var aspect in aspects)
+                        _aspectWeaver.WeaveGlobalAssests(aspect);
                 }
 
-                foreach (var injection in injections)
-                    _log.Log(GeneralRules.UnexpectedCompilerBehaviour, injection.Target, $"Couldn't find weaver for => {injection.ToString()}");
-            }
-
-            if (hasAspects || hasInjections)
-            {
-                if (optimize)
+                if (hasInjections)
                 {
-                    if (verbose) _log.Log(GeneralRules.Info, "Optimizing...");
-                    foreach (var mb in modifiedBodies)
-                        mb.OptimizeMacros();
+                    if (verbose) _log.Log(GeneralRules.Info, "Processing injections...");
+
+                    foreach (var injector in _effectWeavers.OrderByDescending(i => i.Priority))
+                    {
+                        if (verbose) _log.Log(GeneralRules.Info, $"Executing {injector.GetType().Name}...");
+
+                        foreach (var prioritizedInjections in injections.GroupBy(i => i.Priority).OrderByDescending(a => a.Key).ToList())
+                            foreach (var injection in prioritizedInjections.OrderByDescending(i => i.Effect.Priority))
+                                if (injector.CanWeave(injection))
+                                {
+                                    injector.Weave(injection);
+                                    injections.Remove(injection);
+                                }
+                    }
+
+                    foreach (var injection in injections)
+                        _log.Log(GeneralRules.UnexpectedCompilerBehaviour, injection.Target, $"Couldn't find weaver for => {injection.ToString()}");
                 }
 
-                if (verbose) _log.Log(GeneralRules.Info, "Processing is done.");
-                return true;
-            }
+                if (hasAspects || hasInjections)
+                {
+                    if (optimize)
+                    {
+                        if (verbose) _log.Log(GeneralRules.Info, "Optimizing...");
+                        foreach (var mb in modifiedBodies)
+                            mb.OptimizeMacros();
+                    }
 
-            return false;
+                    if (verbose) _log.Log(GeneralRules.Info, "Processing is done.");
+                    return true;
+                }
+
+                return false;
+            }
+            finally
+            {
+                // Restore the caller's callback after nested or failed weaving.
+                CutEvents.OnModify = previousOnModify;
+            }
         }
     }
 }
