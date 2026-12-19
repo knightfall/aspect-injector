@@ -1,61 +1,83 @@
 name: Application
 on:
   push:
-    branches:
-        - master
-    tags:
-        - '**'
+    branches: ['**']
+    tags: ['[0-9]+.[0-9]+.[0-9]+', '[0-9]+.[0-9]+.[0-9]+-*']
   pull_request:
 
 permissions:
-  id-token: write   # required to request the OIDC token
   contents: read
 
 env:
-  app_release: false
   app_conf: Release
-  nuget_url: https://api.nuget.org/v3/index.json
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        fetch-depth: 0
-    - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
-      with:
-        dotnet-version: 8.0.x
-    - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
-      with:
-        dotnet-version: 10.0.x
-    - name: Get version
-      run:  echo "app_version=`git describe --tags`" >> $GITHUB_ENV
-    - name: Get release status
-      run:  echo "app_release=`(git describe --tags --exact-match>/dev/null 2>&1 && echo true) || echo false`" >> $GITHUB_ENV
-    - name: Status
-      run: echo "Release=$app_release, version=$app_version"
-    - name: Compile
-      run: dotnet build -c $app_conf -p:Version=$app_version -p:InformationalVersion="$app_version:$GITHUB_SHA"
-    - name: Test net8
-      run: dotnet test -c $app_conf --no-build -f net8.0
-    - name: Test net10
-      run: dotnet test -c $app_conf --no-build -f net10.0
-    - name: Pack
-      run: dotnet pack -c $app_conf -o `pwd`/artifacts -p:Version=$app_version -p:InformationalVersion="$app_version:$GITHUB_SHA" -p:CommitSHA=$GITHUB_SHA
-    - uses: actions/upload-artifact@v4
-      with:
-        name: artifacts
-        path: ./artifacts
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Get version
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            version="$GITHUB_REF_NAME"
+          else
+            # Forks can have no tags at all.
+            version=$(git describe --tags --match '[0-9]*.[0-9]*.[0-9]*' 2>/dev/null || printf '0.0.0-ci.g%s' "$(git rev-parse --short HEAD)")
+          fi
+          echo "app_version=$version" >> "$GITHUB_ENV"
+      - name: Compile
+        run: dotnet build -c "$app_conf" -p:Version="$app_version" -p:InformationalVersion="$app_version:$GITHUB_SHA"
+      - name: Test .NET 8
+        run: dotnet test -c "$app_conf" --no-build -f net8.0
+      - name: Test .NET 10
+        run: dotnet test -c "$app_conf" --no-build -f net10.0
+      - name: Pack
+        run: dotnet pack -c "$app_conf" --no-build -o "$PWD/artifacts" -p:Version="$app_version" -p:CommitSHA="$GITHUB_SHA"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: artifacts/*.nupkg
+          if-no-files-found: error
 
-    - name: NuGet login (OIDC → temp API key)
-      if: env.app_release == 'true'
-      uses: NuGet/login@v1
-      id: login
-      with:
-        user: pamidur 
+  windows-build-tests:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Check assembly lifetimes and MSBuild integration on Windows
+        run: dotnet test tests/AspectInjector.Tests.Build -c Release
 
-    - name: Publish
-      if: env.app_release == 'true'
-      working-directory: artifacts
-      run: dotnet nuget push ./*.nupkg -s $nuget_url -k ${{steps.login.outputs.NUGET_API_KEY}}  
+  publish:
+    needs: [build, windows-build-tests]
+    if: github.repository == 'pamidur/aspect-injector' && github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: artifacts
+      - uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        id: login
+        with:
+          user: pamidur
+      - name: Publish
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: dotnet nuget push ./artifacts/*.nupkg --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY"
