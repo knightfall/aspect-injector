@@ -60,6 +60,10 @@ jobs:
             10.0.x
       - name: Check assembly lifetimes and MSBuild integration on Windows
         run: dotnet test tests/AspectInjector.Tests.Build -c Release
+      - name: Run weaving tests targeting .NET Framework 4.6.2
+        run: dotnet test tests/AspectInjector.Tests.Runtime -c Release -f net462
+      - name: Run weaving tests targeting .NET Framework 4.8.1
+        run: dotnet test tests/AspectInjector.Tests.Runtime -c Release -f net481
 
   publish:
     needs: [build, windows-build-tests]
