@@ -41,12 +41,7 @@ namespace AspectInjector.Core.Advice.Weavers.Processes
                     _origTypeRef = _origTypeRef.MakeGenericInstanceType(_stateMachine.GenericParameters.Take(_type.GenericParameters.Count).ToArray());
 
                 thisfield = new FieldDefinition(Constants.MovedThis, FieldAttributes.Public, _origTypeRef);
-                _stateMachine.Fields.Add(thisfield);
-
-                InsertStateMachineCall(
-                    (in Cut e) => e
-                    .Store(thisfield.MakeReference(_stateMachineRef), (in Cut v) => v.This())
-                    );
+                CaptureField(thisfield, (in Cut value) => value.This());
             }
 
             return thisfield.MakeReference(_stateMachine.MakeSelfReference());
@@ -60,21 +55,24 @@ namespace AspectInjector.Core.Advice.Weavers.Processes
             if (argsfield == null)
             {
                 argsfield = new FieldDefinition(Constants.MovedArgs, FieldAttributes.Public, _stateMachine.Module.ImportStandardType(WellKnownTypes.Object_Array));
-                _stateMachine.Fields.Add(argsfield);
+                CaptureField(argsfield, (in Cut value) =>
+                {
+                    var elements = _method.Parameters.Select<ParameterDefinition, PointCut>(p => (in Cut il) =>
+                        il.Load(p).Cast(p.ParameterType, il.TypeSystem.Object)
+                    ).ToArray();
 
-                InsertStateMachineCall(
-                    (in Cut e) => e
-                    .Store(argsfield.MakeReference(_stateMachineRef), (in Cut v) =>
-                    {
-                        var elements = _method.Parameters.Select<ParameterDefinition, PointCut>(p => (in Cut il) =>
-                               il.Load(p).Cast(p.ParameterType, il.TypeSystem.Object)
-                           ).ToArray();
-
-                        return v.CreateArray(v.TypeSystem.Object, elements);
-                    }));
+                    return value.CreateArray(value.TypeSystem.Object, elements);
+                });
             }
 
             return argsfield.MakeReference(_stateMachine.MakeSelfReference());
+        }
+
+        protected virtual void CaptureField(FieldDefinition field, PointCut loadValue)
+        {
+            _stateMachine.Fields.Add(field);
+            var reference = field.MakeReference(_stateMachineRef);
+            InsertStateMachineCall((in Cut cut) => cut.Store(reference, loadValue));
         }
 
         protected abstract void InsertStateMachineCall(PointCut code);

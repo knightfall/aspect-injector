@@ -34,6 +34,13 @@ There are three kind of advice at the moment:
 - **After** - the code is injected after the method ends.
 - **Around** - the code is executed instead of the target method. The call to original method is optional and up to advice definition. Refer to [Advice Effect Arguments](advicearguments.md) to find out how to make original method call. This advice however has to return an object that will cast to the target method's return type. Even if the target method's return type is ```void```, the advice has to return at least ```null```. Special case for constructors - Around advice cannot be applied around constructors.
 
+#### Iterator completion
+
+For a synchronous iterator, `After` runs the first time `MoveNext()` returns
+`false` for each enumeration. At that point the iterator has finished its
+cleanup. Repeated calls after exhaustion do not repeat the advice. Disposing an
+enumerator early or throwing from `MoveNext()` does not itself run `After`.
+
 #### Advice targets
 
 Advice can target certain type of members via the second parameter of an ```[Advice]``` attribute.

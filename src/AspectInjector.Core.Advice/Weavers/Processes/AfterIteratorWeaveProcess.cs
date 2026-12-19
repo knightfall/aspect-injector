@@ -46,12 +46,24 @@ namespace AspectInjector.Core.Advice.Weavers.Processes
                 afterMethod.Mark(_module.ImportStandardType(WellKnownTypes.DebuggerHiddenAttribute));
                 afterMethod.Body.Instead((in Cut pc) => pc.Return());
 
-                moveNext.Body.OnEveryOccasionOf(
-                    i =>
-                        i.Next != null && i.Next.OpCode == OpCodes.Ret &&
-                        (i.OpCode == OpCodes.Ldc_I4_0 || ((i.OpCode == OpCodes.Ldc_I4 || i.OpCode == OpCodes.Ldc_I4_S) && (int)i.Operand == 0)),
-                    (in Cut il) =>
-                        il.ThisOrStatic().Call(afterMethod.MakeReference(_stateMachine.MakeSelfReference())));
+                var completed = new FieldDefinition(Constants.Prefix + "completed", FieldAttributes.Private, _module.TypeSystem.Boolean);
+                _stateMachine.Fields.Add(completed);
+                var self = _stateMachine.MakeSelfReference();
+                var completedRef = completed.MakeReference(self);
+                var afterRef = afterMethod.MakeReference(self);
+                InitializeEnumerator(completedRef, (in Cut value) => value.Value(false));
+
+                // Roslyn can return through a shared local when the iterator has a finally block.
+                // Inspect the actual result and leave it on the stack for the original return.
+                moveNext.Body.BeforeExit((in Cut il) =>
+                {
+                    var done = il.Emit(OpCodes.Nop);
+                    return il.Dup().Write(OpCodes.Brtrue, done)
+                        .This().Load(completedRef).Write(OpCodes.Brtrue, done)
+                        .This().Store(completedRef, (in Cut value) => value.Value(true))
+                        .This().Call(afterRef)
+                        .Write(done);
+                });
             }
 
             return afterMethod;
@@ -65,7 +77,30 @@ namespace AspectInjector.Core.Advice.Weavers.Processes
 
         protected override Cut LoadReturnTypeArgument(in Cut pc, AdviceArgument parameter)
         {
-            return pc.TypeOf(_stateMachine.Interfaces.First(i => i.InterfaceType.Name.StartsWith("IEnumerable`1")).InterfaceType);
+            var returnType = _method.ReturnType.GetElementType();
+            return pc.TypeOf(_stateMachine.Interfaces.Select(i => i.InterfaceType)
+                .First(t => t.GetElementType().Match(returnType)));
+        }
+
+        protected override void CaptureField(FieldDefinition field, PointCut loadValue)
+        {
+            base.CaptureField(field, loadValue);
+
+            var reference = field.MakeReference(_stateMachine.MakeSelfReference());
+            InitializeEnumerator(reference, (in Cut value) => value.This().Load(reference));
+        }
+
+        private void InitializeEnumerator(FieldReference field, PointCut loadValue)
+        {
+            // GetEnumerator may reuse a disposed instance or return a new one. Initialize
+            // the returned enumerator without resetting any other active enumeration.
+            foreach (var factory in _stateMachine.Methods.Where(m => m.HasBody && !m.IsStatic &&
+                (m.Name == "GetEnumerator" || m.Overrides.Any(o => o.Name == "GetEnumerator"))))
+            {
+                factory.Body.BeforeExit((in Cut cut) => cut.Dup()
+                    .Write(OpCodes.Castclass, field.DeclaringType)
+                    .Store(field, loadValue));
+            }
         }
 
         protected override void InsertStateMachineCall(PointCut code)
