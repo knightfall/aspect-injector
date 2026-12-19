@@ -40,7 +40,7 @@ jobs:
       - name: Test .NET 10
         run: dotnet test -c "$app_conf" --no-build -f net10.0
       - name: Pack
-        run: dotnet pack -c "$app_conf" --no-build -o "$PWD/artifacts" -p:Version="$app_version" -p:CommitSHA="$GITHUB_SHA"
+        run: dotnet pack -c "$app_conf" --no-restore -o "$PWD/artifacts" -p:Version="$app_version" -p:InformationalVersion="$app_version:$GITHUB_SHA" -p:CommitSHA="$GITHUB_SHA"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: packages
