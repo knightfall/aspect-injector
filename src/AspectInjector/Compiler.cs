@@ -11,6 +11,8 @@ namespace AspectInjector;
 
 public class Compiler
 {
+    internal string? StrongNameKeyFile { get; init; }
+
     public bool Execute(string filename, IReadOnlyList<string> references, bool optimize, bool verbose, TaskLoggingHelper logHelper)
     {
 #pragma warning disable S1854 // Unused assignments should be removed
@@ -49,7 +51,7 @@ public class Compiler
             new AdviceInlineWeaver(logger),
             new AdviceAroundWeaver(logger),
             new AdviceStateMachineWeaver(logger)
-        ], logger);
+        ], logger) { StrongNameKeyFile = StrongNameKeyFile };
 
         return processor;
     }

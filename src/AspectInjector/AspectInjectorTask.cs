@@ -9,6 +9,7 @@ public class AspectInjectorTask : Microsoft.Build.Utilities.Task
     [Required]
     public required string AssemblyPath { get; init; }
     public ITaskItem[] References { get; set; } = [];
+    public ITaskItem? StrongNameKeyFile { get; init; }
 
     public bool AttachDebugger { get; init; }
     public bool Optimize { get; init; }
@@ -17,7 +18,8 @@ public class AspectInjectorTask : Microsoft.Build.Utilities.Task
     public override bool Execute()
     {
         if (AttachDebugger) AttachDebuggerNow();
-        return new Compiler().Execute(AssemblyPath, References.Select(r=>r.GetMetadata("FullPath")).ToArray(), Optimize, Verbose, Log);
+        var compiler = new Compiler { StrongNameKeyFile = StrongNameKeyFile?.GetMetadata("FullPath") };
+        return compiler.Execute(AssemblyPath, References.Select(r => r.GetMetadata("FullPath")).ToArray(), Optimize, Verbose, Log);
     }
 
     private static void AttachDebuggerNow()

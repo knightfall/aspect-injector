@@ -30,9 +30,14 @@
           Inputs="@(IntermediateAssembly->'%(FullPath)')" 
           Outputs="%(IntermediateAssembly.FullPath).aspectsinjected"
     >
+    <PropertyGroup>
+      <!-- Use the key resolved for CoreCompile only when it performed a full file-based signing. -->
+      <_AspectInjectorKeyFile Condition="'$(SignAssembly)' == 'true' and '$(PublicSign)' != 'true' and '$(DelaySign)' != 'true'">$(KeyOriginatorFile)</_AspectInjectorKeyFile>
+    </PropertyGroup>
     <AspectInjectorTask 
       AssemblyPath="@(IntermediateAssembly->'%(FullPath)')" 
       References="@(ReferencePath)"
+      StrongNameKeyFile="$(_AspectInjectorKeyFile)"
       Optimize="$(Optimize)"
       AttachDebugger="$(AspectInjector_Debug)"
       Verbose="$(AspectInjector_Verbose)"

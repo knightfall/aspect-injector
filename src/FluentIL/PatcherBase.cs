@@ -11,6 +11,8 @@ namespace FluentIL
     {
         protected readonly ILogger _log;
 
+        public string StrongNameKeyFile { get; init; }
+
         protected PatcherBase(
             ILogger logger)
         {
@@ -102,12 +104,10 @@ namespace FluentIL
         /// </summary>
         private void WriteAssembly(AssemblyDefinition assembly, bool writeSymbols, bool verbose)
         {
-            var param = new WriterParameters();
-
-            if (writeSymbols)
-            {
-                param.WriteSymbols = true;
-            }
+            var param = new WriterParameters { WriteSymbols = writeSymbols };
+            if (!string.IsNullOrEmpty(StrongNameKeyFile) && assembly.Name.HasPublicKey &&
+                (assembly.MainModule.Attributes & ModuleAttributes.StrongNameSigned) != 0)
+                param.StrongNameKeyBlob = File.ReadAllBytes(StrongNameKeyFile);
 
             assembly.Write(param);
 

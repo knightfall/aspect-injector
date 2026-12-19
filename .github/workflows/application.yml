@@ -36,9 +36,9 @@ jobs:
       - name: Compile
         run: dotnet build -c "$app_conf" -p:Version="$app_version" -p:InformationalVersion="$app_version:$GITHUB_SHA"
       - name: Test .NET 8
-        run: dotnet test -c "$app_conf" --no-build -f net8.0
+        run: dotnet test -c "$app_conf" --no-build -f net8.0 -- RunConfiguration.TreatNoTestsAsError=true
       - name: Test .NET 10
-        run: dotnet test -c "$app_conf" --no-build -f net10.0
+        run: dotnet test -c "$app_conf" --no-build -f net10.0 -- RunConfiguration.TreatNoTestsAsError=true
       - name: Pack
         run: dotnet pack -c "$app_conf" --no-restore -o "$PWD/artifacts" -p:Version="$app_version" -p:InformationalVersion="$app_version:$GITHUB_SHA" -p:CommitSHA="$GITHUB_SHA"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -59,11 +59,11 @@ jobs:
             8.0.x
             10.0.x
       - name: Check assembly lifetimes and MSBuild integration on Windows
-        run: dotnet test tests/AspectInjector.Tests.Build -c Release
+        run: dotnet test tests/AspectInjector.Tests.Build -c Release -- RunConfiguration.TreatNoTestsAsError=true
       - name: Run weaving tests targeting .NET Framework 4.6.2
-        run: dotnet test tests/AspectInjector.Tests.Runtime -c Release -f net462
+        run: dotnet test tests/AspectInjector.Tests.Runtime -c Release -f net462 -- RunConfiguration.TreatNoTestsAsError=true
       - name: Run weaving tests targeting .NET Framework 4.8.1
-        run: dotnet test tests/AspectInjector.Tests.Runtime -c Release -f net481
+        run: dotnet test tests/AspectInjector.Tests.Runtime -c Release -f net481 -- RunConfiguration.TreatNoTestsAsError=true
 
   publish:
     needs: [build, windows-build-tests]

@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Reflection.PortableExecutable;
 using System.Runtime.Versioning;
 using System.Security;
 using System.Threading.Tasks;
@@ -67,6 +68,32 @@ namespace AspectInjector.Tests.Build
                     Assert.Equal(original.DebugInformation.SequencePoints.Select(p => p.StartLine),
                         specialized.DebugInformation.SequencePoints.Select(p => p.StartLine));
                 }
+            });
+        }
+
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        public Task WeavingRespectsTheProjectsSigningMode(bool delaySign, bool publicSign)
+        {
+            return WithTestApplication(AspectedProgram, async (directory, framework) =>
+            {
+                var key = Path.Combine(FindRepository(), "AspectInjector-Key.snk");
+                var build = await Dotnet(directory, "build", "-c", "Release", "-v:minimal",
+                    "-p:SignAssembly=true", "-p:AssemblyOriginatorKeyFile=" + key,
+                    "-p:DelaySign=" + delaySign, "-p:PublicSign=" + publicSign);
+                Assert.Contains("Assembly has been patched.", build);
+                var path = Path.Combine(directory, "bin", "Release", framework, "HelloWorld.dll");
+                var name = AssemblyName.GetAssemblyName(path);
+                Assert.Equal(typeof(MsBuildIntegrationTests).Assembly.GetName().GetPublicKeyToken(), name.GetPublicKeyToken());
+
+                // The CLR on .NET Framework also verifies the signed runtime test assembly in CI.
+                using var reader = new PEReader(File.OpenRead(path));
+                var signature = reader.PEHeaders.CorHeader.StrongNameSignatureDirectory;
+                Assert.True(signature.Size > 0);
+                var bytes = reader.GetSectionData(signature.RelativeVirtualAddress).GetContent(0, signature.Size);
+                Assert.Equal(!delaySign && !publicSign, bytes.AsSpan().ContainsAnyExcept((byte)0));
             });
         }
 

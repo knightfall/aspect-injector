@@ -1,6 +1,7 @@
 ## Aspect Injector Docs
 
 - [How it works](#this) _(on this page)_
+- [Strong-name signing](#strong-name-signing)
 - [Terminology](terminology.md)
 - [Defining Aspects](aspect.md)
 - [Injecting Aspects](injection.md)
@@ -68,3 +69,14 @@ internal class TestClass
 ```
 
 Thus, there is no performance hit as often experienced with other runtime AOP frameworks.
+
+### Strong-name signing
+
+When a project signs with an `.snk` file, the MSBuild task uses the same key
+file to sign the assembly again after weaving. This preserves the assembly
+identity and lets .NET Framework load the rewritten assembly. No additional
+setting is required.
+
+The task skips this step for unsigned, delay-signed and public-signed builds.
+If the build uses a key container or an external signing service, arrange for
+the final signing step to run after weaving.
