@@ -41,6 +41,29 @@ For a synchronous iterator, `After` runs the first time `MoveNext()` returns
 cleanup. Repeated calls after exhaustion do not repeat the advice. Disposing an
 enumerator early or throwing from `MoveNext()` does not itself run `After`.
 
+#### Around advice and by-reference parameters
+
+For a method on a class, the weaver can preserve the caller's `ref` and `out`
+storage when each `Around` advice calls `target(arguments)` directly. This
+keeps aliases intact. Event handlers can see writes immediately, and a write
+made before an exception remains visible to the caller.
+
+```csharp
+[Advice(Kind.Around)]
+public object Trace([Argument(Source.Target)] Func<object[], object> target,
+    [Argument(Source.Arguments)] object[] arguments)
+{
+    Console.WriteLine("Entering");
+    try { return target(arguments); }
+    finally { Console.WriteLine("Leaving"); }
+}
+```
+
+This requires non-virtual, non-synchronized advice in the same module. Use
+`target` and `arguments` only for the direct call. If the weaver cannot
+preserve references across the whole chain, it issues [AI_EA05](errors/AI_EA05.md)
+and uses the existing argument array with copy-in and copy-out semantics.
+
 #### Advice targets
 
 Advice can target certain type of members via the second parameter of an ```[Advice]``` attribute.

@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.Versioning;
 using System.Security;
@@ -18,7 +19,58 @@ namespace AspectInjector.Tests.Build
         [InlineData(false, false)]
         [InlineData(true, false)]
         [InlineData(true, true)]
-        public async Task ConsoleApplicationBuildsRebuildsAndRuns(bool withAspect, bool asyncMethod)
+        public Task ConsoleApplicationBuildsRebuildsAndRuns(bool withAspect, bool asyncMethod)
+        {
+            var program = withAspect ? AspectedProgram : PlainProgram;
+            if (asyncMethod)
+                program = program.Replace("public static void Main() => Console.WriteLine(\"Hello World\");",
+                    "public static async System.Threading.Tasks.Task Main() { await System.Threading.Tasks.Task.Yield(); Console.WriteLine(\"Hello World\"); }");
+
+            return WithTestApplication(program, async (directory, framework) =>
+            {
+                var first = await Dotnet(directory, "build", "-c", "Release", "-v:minimal");
+                Assert.Contains(withAspect ? "Assembly has been patched." : "No patching required.", first);
+                await Dotnet(directory, "build", "-c", "Release", "--no-restore", "-v:minimal");
+                await Dotnet(directory, "build", "-c", "Release", "--no-restore", "-t:Rebuild", "-v:minimal");
+                var output = await Dotnet(directory, Path.Combine(directory, "bin", "Release", framework, "HelloWorld.dll"));
+                Assert.Equal(withAspect ? "Before\nHello World\nAfter" : "Hello World", output.Replace("\r\n", "\n").Trim());
+            });
+        }
+
+        [Theory]
+        [InlineData("portable")]
+        [InlineData("none")]
+        public Task OnlyCopiedReferencesWarnEvenWhenAdviceIsStacked(string debugType)
+        {
+            return WithTestApplication(ReferenceProgram, async (directory, framework) =>
+            {
+                var build = await Dotnet(directory, "build", "-c", "Release", "-v:minimal",
+                    "-p:DebugType=" + debugType);
+                // MSBuild may print each warning again in its end-of-build summary.
+                var end = build.IndexOf("Assembly has been patched.", StringComparison.Ordinal);
+                Assert.True(end >= 0, build);
+                var warning = Assert.Single(build.Substring(0, end).Split('\n'), line => line.Contains("AI_EA05"));
+                Assert.Contains("::Copied(", warning);
+                Assert.Contains("copies by-reference arguments", warning);
+
+                var app = Path.Combine(directory, "bin", "Release", framework, "HelloWorld.dll");
+                var output = await Dotnet(directory, app);
+                Assert.Equal("9 9 6 6", output.Trim());
+
+                if (debugType == "portable")
+                {
+                    using var module = Mono.Cecil.ModuleDefinition.ReadModule(app, new Mono.Cecil.ReaderParameters { ReadSymbols = true });
+                    var methods = module.GetType("Forward").Methods;
+                    var original = methods.Single(m => m.Name == "Call");
+                    var specialized = methods.Single(m => m.HasGenericParameters);
+                    Assert.NotEmpty(original.DebugInformation.SequencePoints);
+                    Assert.Equal(original.DebugInformation.SequencePoints.Select(p => p.StartLine),
+                        specialized.DebugInformation.SequencePoints.Select(p => p.StartLine));
+                }
+            });
+        }
+
+        private static async Task WithTestApplication(string program, Func<string, string, Task> test)
         {
             var repository = FindRepository();
             var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent.Name;
@@ -46,18 +98,8 @@ namespace AspectInjector.Tests.Build
   </ItemGroup>
   <Import Project=""{SecurityElement.Escape(Path.Combine(repository, "src", "AspectInjector", "build", "AspectInjector.targets"))}"" />
 </Project>");
-                var program = withAspect ? AspectedProgram : PlainProgram;
-                if (asyncMethod)
-                    program = program.Replace("public static void Main() => Console.WriteLine(\"Hello World\");",
-                        "public static async System.Threading.Tasks.Task Main() { await System.Threading.Tasks.Task.Yield(); Console.WriteLine(\"Hello World\"); }");
                 File.WriteAllText(Path.Combine(directory, "Program.cs"), program);
-
-                var first = await Dotnet(directory, "build", "-c", "Release", "-v:minimal");
-                Assert.Contains(withAspect ? "Assembly has been patched." : "No patching required.", first);
-                await Dotnet(directory, "build", "-c", "Release", "--no-restore", "-v:minimal");
-                await Dotnet(directory, "build", "-c", "Release", "--no-restore", "-t:Rebuild", "-v:minimal");
-                var output = await Dotnet(directory, Path.Combine(directory, "bin", "Release", framework, "HelloWorld.dll"));
-                Assert.Equal(withAspect ? "Before\nHello World\nAfter" : "Hello World", output.Replace("\r\n", "\n").Trim());
+                await test(directory, framework);
             }
             finally
             {
@@ -116,6 +158,43 @@ namespace AspectInjector.Tests.Build
             Assert.True(process.ExitCode == 0, $"dotnet {string.Join(" ", arguments)} failed:\n{combined}");
             return combined;
         }
+
+        private const string ReferenceProgram = @"using System;
+using AspectInjector.Broker;
+[Aspect(Scope.Global), Injection(typeof(Forward), Priority = 1)]
+public class Forward : Attribute
+{
+    [Advice(Kind.Around)]
+    public object Call([Argument(Source.Target)] Func<object[], object> target,
+        [Argument(Source.Arguments)] object[] args) => target(args);
+}
+[Aspect(Scope.Global), Injection(typeof(Edit))]
+public class Edit : Attribute
+{
+    [Advice(Kind.Around)]
+    public object Call([Argument(Source.Target)] Func<object[], object> target,
+        [Argument(Source.Arguments)] object[] args)
+    {
+        args[0] = 5;
+        return target(args);
+    }
+}
+public class Program
+{
+    [Forward]
+    public static int Live(ref int a, ref int b) { a = 9; return b; }
+    [Forward, Edit]
+    public static void Copied(ref int x) => x++;
+    [Edit]
+    public static int ByValue(int x) => x + 1;
+    public static void Main()
+    {
+        int x = 0, y = 0;
+        int read = Live(ref x, ref x);
+        Copied(ref y);
+        Console.WriteLine($""{read} {x} {y} {ByValue(0)}"");
+    }
+}";
 
         private const string PlainProgram = @"using System;
 public class Program

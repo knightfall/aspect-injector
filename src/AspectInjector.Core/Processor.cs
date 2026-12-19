@@ -69,6 +69,10 @@ namespace AspectInjector.Core
                 {
                     if (verbose) _log.Log(GeneralRules.Info, "Processing injections...");
 
+                    var targetEffects = injections.ToLookup(i => i.Target, i => i.Effect);
+                    foreach (var injection in injections)
+                        injection.TargetEffects = targetEffects[injection.Target];
+
                     foreach (var injector in _effectWeavers.OrderByDescending(i => i.Priority))
                     {
                         if (verbose) _log.Log(GeneralRules.Info, $"Executing {injector.GetType().Name}...");

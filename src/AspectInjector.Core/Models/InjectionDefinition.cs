@@ -14,6 +14,9 @@ namespace AspectInjector.Core.Models
 
         public Effect Effect { get; internal set; }
 
+        // All wrappers on a member must agree on the calling convention before weaving starts.
+        public IEnumerable<Effect> TargetEffects { get; internal set; } = Array.Empty<Effect>();
+
         public List<CustomAttribute> Triggers { get; internal set; } = new List<CustomAttribute>();
 
         public override bool Equals(object obj)

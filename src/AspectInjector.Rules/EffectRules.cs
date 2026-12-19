@@ -77,5 +77,12 @@ namespace AspectInjector.Rules
                 "Argument for source has invalid type",
                 "'{0}' has invalid type, {1} expected",
                 "Argument must have valid type.");
+
+        public static readonly Rule AroundCopiesReferences =
+            GeneralRules.Make("AI_EA05",
+                "Around advice copies by-reference arguments",
+                "Around advice on '{0}' copies by-reference arguments. Aliases and writes before return or on exceptions may be lost.",
+                "Forward target(arguments) directly in same-module advice to preserve references.",
+                RuleSeverity.Warning);
     }
 }

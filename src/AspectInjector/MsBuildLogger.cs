@@ -30,17 +30,10 @@ public class MsBuildLogger(TaskLoggingHelper log, bool verbose) : FluentIL.Loggi
                 }
                 break;
             case RuleSeverity.Warning:
-                if (sp?.Document == null)
-                {
-                    log.LogWarning(rule.Message, parameters);
-                }
-                else
-                {
-                    log.LogWarning(
-                        null, rule.Id, rule.Description, rule.HelpLinkUri,
-                        sp.Document.Url, sp.StartLine, sp.StartColumn, sp.EndLine, sp.EndColumn,
-                        rule.Message, parameters);
-                }
+                log.LogWarning(
+                    null, rule.Id, rule.Description, rule.HelpLinkUri, sp?.Document?.Url,
+                    sp?.StartLine ?? 0, sp?.StartColumn ?? 0, sp?.EndLine ?? 0, sp?.EndColumn ?? 0,
+                    rule.Message, parameters);
                 break;
             case RuleSeverity.Info:
                 if (sp?.Document == null)

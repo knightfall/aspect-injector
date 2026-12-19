@@ -1,6 +1,7 @@
 using AspectInjector.Core.Advice.Effects;
 using AspectInjector.Core.Extensions;
 using AspectInjector.Core.Models;
+using AspectInjector.Rules;
 using FluentIL;
 using FluentIL.Extensions;
 using FluentIL.Logging;
@@ -19,9 +20,12 @@ namespace AspectInjector.Core.Advice.Weavers.Processes
         private readonly string _unWrapperName;
         private readonly string _movedOriginalName;
         private MethodDefinition _wrapper;
+        private readonly ParameterDefinition[] _references;
+        private ReferenceAdvice _referenceAdvice;
 
         public AdviceAroundProcess(ILogger log, MethodDefinition target, InjectionDefinition injection) : base(log, target, injection)
         {
+            _references = _method.Parameters.Where(p => p.ParameterType.IsByReference).ToArray();
             _wrapperNamePrefix = $"{GetAroundMethodPrefix(_method)}w_";
             _unWrapperName = $"{GetAroundMethodPrefix(_method)}u";
             _movedOriginalName = $"{GetAroundMethodPrefix(_method)}o";
@@ -29,20 +33,32 @@ namespace AspectInjector.Core.Advice.Weavers.Processes
 
         public override void Execute()
         {
-            _wrapper = GetNextWrapper();
+            if (_references.Length != 0)
+            {
+                _referenceAdvice = ReferenceAdvice.TryCreate(_effect, _method, _injection.TargetEffects);
+                if (_referenceAdvice == null && !_type.Methods.Any(m => m.Name == _unWrapperName))
+                    _log.Log(EffectRules.AroundCopiesReferences, _method, _method.FullName);
+            }
 
-            _wrapper.Body.Instead(
-                (in Cut e) => e
-                .LoadAspect(_aspect)
-                .Call(_effect.Method, LoadAdviceArgs)
-                .Return()
-            );
+            _wrapper = GetNextWrapper();
+            _wrapper.Body.Instead((in Cut e) => e.LoadAspect(_aspect)
+                .Call(_referenceAdvice?.Method ?? _effect.Method, LoadWrapperArgs)
+                .Return());
+        }
+
+        private Cut LoadWrapperArgs(in Cut cut)
+        {
+            var result = LoadAdviceArgs(cut);
+            foreach (var reference in _wrapper.Parameters.Skip(1))
+                result = result.Load(reference);
+            return result;
         }
 
         protected override Cut LoadTargetArgument(in Cut pc, AdviceArgument parameter)
         {
             var targetMethod = CreateRef(GetOrCreateUnwrapper(), pc.Method);
-            return pc.ThisOrNull().Call(CreateFuncCtorRef(pc), (in Cut args) => args.Delegate(targetMethod));
+            var ctor = _referenceAdvice?.DelegateConstructor ?? CreateFuncCtorRef(pc);
+            return pc.ThisOrNull().Call(ctor, (in Cut args) => args.Delegate(targetMethod));
         }
 
         private static MethodReference CreateFuncCtorRef(in Cut cut)
@@ -104,6 +120,9 @@ namespace AspectInjector.Core.Advice.Weavers.Processes
             unwrapper.Parameters.Clear();
             var argsParam = new ParameterDefinition(_module.ImportStandardType(WellKnownTypes.Object_Array));
             unwrapper.Parameters.Add(argsParam);
+            if (_referenceAdvice != null)
+                foreach (var parameter in _references)
+                    unwrapper.Parameters.Add(new ParameterDefinition(parameter.ParameterType));
             unwrapper.Body.InitLocals = true;
             unwrapper.Mark(_module.ImportStandardType(WellKnownTypes.DebuggerHiddenAttribute));
             unwrapper.Mark(_module.ImportStandardType(WellKnownTypes.CompilerGeneratedAttribute));
@@ -126,11 +145,14 @@ namespace AspectInjector.Core.Advice.Weavers.Processes
             il = il.ThisOrStatic().Call(originalRef, (in Cut call_cut) =>
             {
                 var c = call_cut;
+                var nextReference = 1;
                 for (int i = 0; i < original.Parameters.Count; i++)
                 {
                     var p = original.Parameters[i];
 
-                    if (p.ParameterType.IsByReference)
+                    if (p.ParameterType.IsByReference && _referenceAdvice != null)
+                        c = c.Load(c.Method.Parameters[nextReference++]);
+                    else if (p.ParameterType.IsByReference)
                     {
                         var elementType = ((ByReferenceType)p.ParameterType).ElementType;
 
@@ -184,27 +206,10 @@ namespace AspectInjector.Core.Advice.Weavers.Processes
             _method.Body.Append(
                 (in Cut cut) =>
                 {
-                    var e = cut;
-                    ////var args = null;
-                    var argsVar = new VariableDefinition(_module.ImportStandardType(WellKnownTypes.Object_Array));
-                    _method.Body.Variables.Add(argsVar);
-                    _method.Body.InitLocals = true;
-
-                    ////args = new object[] { param1, param2 ...};
-                    e = e.Store(argsVar, (in Cut args) => base.LoadArgumentsArgument(args, null));
-
                     var unwrapperRef = CreateRef(unwrapper, _method);
-
-                    //// Unwrapper(args);
-                    e = e.ThisOrStatic().Call(unwrapperRef, (in Cut args) => args.Load(argsVar));
-
-                    // proxy ref and out params
-                    for (int i = 0; i < _method.Parameters.Count; i++)
-                    {
-                        var p = _method.Parameters[i];
-                        if (p.ParameterType.IsByReference)
-                            e = e.Store(p, (in Cut val) => val.Load(argsVar).GetByIndex(val.TypeSystem.Object, i).Cast(val.TypeSystem.Object, p.ParameterType));
-                    }
+                    var e = _referenceAdvice == null
+                        ? CallWithCopies(cut, unwrapperRef)
+                        : CallWithReferences(cut, unwrapperRef);
 
                     //drop if void, cast if not is object
                     if (returnType.Match(cut.TypeSystem.Void))
@@ -216,6 +221,31 @@ namespace AspectInjector.Core.Advice.Weavers.Processes
                 });
 
             return original;
+        }
+
+        private Cut CallWithCopies(in Cut cut, MethodReference unwrapper)
+        {
+            var args = new VariableDefinition(_module.ImportStandardType(WellKnownTypes.Object_Array));
+            _method.Body.Variables.Add(args);
+            _method.Body.InitLocals = true;
+            var result = cut.Store(args, (in Cut il) => base.LoadArgumentsArgument(il, null))
+                .ThisOrStatic().Load(args).Call(unwrapper);
+
+            foreach (var p in _references)
+                result = result.Store(p, (in Cut il) => il.Load(args)
+                    .GetByIndex(il.TypeSystem.Object, p.Index).Cast(il.TypeSystem.Object, p.ParameterType));
+            return result;
+        }
+
+        private Cut CallWithReferences(in Cut cut, MethodReference unwrapper)
+        {
+            // Forward the references on the stack. Never read an uninitialized out parameter.
+            var values = _method.Parameters.Select<ParameterDefinition, PointCut>(p => (in Cut il) =>
+                p.ParameterType.IsByReference ? il.Null() : il.Load(p).Cast(p.ParameterType, il.TypeSystem.Object));
+            var result = cut.ThisOrStatic().CreateArray(cut.TypeSystem.Object, values.ToArray());
+            foreach (var p in _references)
+                result = result.Load(p);
+            return result.Call(unwrapper);
         }
 
         private MethodReference CreateRef(MethodDefinition definition, MethodDefinition callSite)
