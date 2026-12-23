@@ -30,7 +30,9 @@ jobs:
       with:
         dotnet-version: 10.0.x
     - name: Get version
-      run:  echo "app_version=`git describe --tags`" >> $GITHUB_ENV
+      run: |
+        version=$(git describe --tags || echo "0.0.0-ci.${GITHUB_RUN_ID}")
+        echo "app_version=$version" >> "$GITHUB_ENV"
     - name: Get release status
       run:  echo "app_release=`(git describe --tags --exact-match>/dev/null 2>&1 && echo true) || echo false`" >> $GITHUB_ENV
     - name: Status
